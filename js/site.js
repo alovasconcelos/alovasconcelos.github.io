@@ -14,9 +14,50 @@ document.addEventListener('keydown', (e) => {
     }
 });
 
+// Modo claro ou escuro: segue o sistema até o visitante escolher
+const raiz = document.documentElement;
+const semMovimento = matchMedia('(prefers-reduced-motion: reduce)');
+document.querySelector('.tema').addEventListener('click', async (e) => {
+    const escuro = getComputedStyle(raiz).colorScheme === 'dark'
+        || (!raiz.dataset.tema && matchMedia('(prefers-color-scheme: dark)').matches);
+    const trocar = () => {
+        raiz.dataset.tema = escuro ? 'claro' : 'escuro';
+        try { localStorage.setItem('tema', raiz.dataset.tema); } catch { /* sem armazenamento */ }
+    };
+    if (!document.startViewTransition || semMovimento.matches) return trocar();
+
+    const { x, y, width, height } = e.currentTarget.getBoundingClientRect();
+    const cx = x + width / 2, cy = y + height / 2;
+    const raio = Math.hypot(Math.max(cx, innerWidth - cx), Math.max(cy, innerHeight - cy));
+    raiz.dataset.trocando = '';
+    const transicao = document.startViewTransition(trocar);
+    transicao.finished.finally(() => delete raiz.dataset.trocando);
+    await transicao.ready;
+    raiz.animate(
+        { clipPath: [`circle(0 at ${cx}px ${cy}px)`, `circle(${raio}px at ${cx}px ${cy}px)`] },
+        { duration: 550, easing: 'ease-in-out', pseudoElement: '::view-transition-new(root)' },
+    );
+});
+
+// Ao trocar de idioma, continua na mesma seção
+let secaoAtual = '';
+document.querySelectorAll('.idiomas a').forEach((a) => a.addEventListener('click', () => { a.hash = secaoAtual; }));
+
+// Botão flutuante
+const aoTopo = document.querySelector('.ao-topo');
+const mostrarTopo = () => aoTopo.classList.toggle('visivel', scrollY > innerHeight * 0.6);
+addEventListener('scroll', mostrarTopo, { passive: true });
+mostrarTopo();
+aoTopo.addEventListener('click', () => {
+    scrollTo({ top: 0 });
+    document.querySelector('.marca').focus({ preventScroll: true });
+});
+
 // Destaca no menu a seção visível
 const observador = new IntersectionObserver((entradas) => {
     for (const { isIntersecting, target } of entradas) {
+        if (isIntersecting) secaoAtual = target.id;
+        else if (secaoAtual === target.id) secaoAtual = '';
         const link = menu.querySelector(`a[href$="#${target.id}"]`);
         if (isIntersecting) link?.setAttribute('aria-current', 'true');
         else link?.removeAttribute('aria-current');
@@ -36,11 +77,12 @@ function iniciarInvaders(tela) {
     tela.height = A * escala;
     ctx.scale(escala, escala);
 
+    const t = JSON.parse(tela.dataset.textos);
     const botao = document.getElementById('jogar');
     const toque = document.querySelector('.toque');
     const teclas = new Set();
     const usadas = ['ArrowLeft', 'ArrowRight', ' '];
-    const cores = ['#ffe83d', '#5fe3e3', '#ffffff', '#5fe3e3'];
+    const cores = ['#ff9466', '#9fe0c4', '#ffffff', '#9fe0c4'];
     let e, quadro = 0, anterior = 0, jogando = false;
     let recorde = 0;
     try { recorde = Number(localStorage.getItem('invaders-recorde')) || 0; } catch { /* sem armazenamento */ }
@@ -60,20 +102,20 @@ function iniciarInvaders(tela) {
     };
 
     function desenhar(mensagem, detalhe) {
-        ctx.fillStyle = '#0b0b17';
+        ctx.fillStyle = '#0a1210';
         ctx.fillRect(0, 0, L, A);
-        texto(`Pontos ${String(e.pontos).padStart(5, '0')}`, 12, 22, '#fff', 22, 'left');
-        texto(`Nível ${e.nivel}  Vidas ${e.vidas}`, L / 2, 22, '#fff', 22);
-        texto(`Recorde ${String(recorde).padStart(5, '0')}`, L - 12, 22, '#fff', 22, 'right');
+        texto(`${t.pontos} ${String(e.pontos).padStart(5, '0')}`, 12, 22, '#fff', 22, 'left');
+        texto(`${t.nivel} ${e.nivel}  ${t.vidas} ${e.vidas}`, L / 2, 22, '#fff', 22);
+        texto(`${t.recorde} ${String(recorde).padStart(5, '0')}`, L - 12, 22, '#fff', 22, 'right');
         const abre = Math.floor(performance.now() / 450) % 2 && jogando;
         for (const i of e.inimigos) texto(abre ? '<O>' : '>O<', i.x, i.y, cores[i.l], 28);
-        for (const t of e.tiros) texto('|', t.x, t.y, '#ffe83d');
-        for (const b of e.bombas) texto('*', b.x, b.y, '#ff7a7a');
+        for (const tiro of e.tiros) texto('|', tiro.x, tiro.y, '#ff9466');
+        for (const b of e.bombas) texto('*', b.x, b.y, '#ffd9c9');
         if (e.invencivel <= 0 || Math.floor(e.invencivel * 10) % 2) texto('/_^_\\', e.x, A - 14, '#fff', 28);
         if (mensagem) {
-            ctx.fillStyle = '#1010b0';
+            ctx.fillStyle = '#0f4a3e';
             ctx.fillRect(L / 2 - 170, 210, 340, 90);
-            texto(mensagem, L / 2, 250, '#ffe83d', 40);
+            texto(mensagem, L / 2, 250, '#ff9466', 40);
             texto(detalhe, L / 2, 280, '#fff', 22);
         }
     }
@@ -133,7 +175,7 @@ function iniciarInvaders(tela) {
     function laco(agora) {
         const dt = Math.min((agora - anterior) / 1000, 0.05);
         anterior = agora;
-        if (!atualizar(dt)) return encerrar('Fim de jogo');
+        if (!atualizar(dt)) return encerrar(t.fim);
         desenhar();
         quadro = requestAnimationFrame(laco);
     }
@@ -146,8 +188,8 @@ function iniciarInvaders(tela) {
             recorde = e.pontos;
             try { localStorage.setItem('invaders-recorde', recorde); } catch { /* sem armazenamento */ }
         }
-        desenhar(mensagem, `${e.pontos} pontos`);
-        botao.textContent = 'Jogar de novo';
+        desenhar(mensagem, `${t.pontos}: ${e.pontos}`);
+        botao.textContent = t.denovo;
     }
 
     botao.addEventListener('click', () => {
@@ -155,7 +197,7 @@ function iniciarInvaders(tela) {
         teclas.clear();
         zerar();
         jogando = true;
-        botao.textContent = 'Recomeçar';
+        botao.textContent = t.recomecar;
         tela.focus({ preventScroll: true });
         anterior = performance.now();
         quadro = requestAnimationFrame(laco);
@@ -163,12 +205,12 @@ function iniciarInvaders(tela) {
     // As teclas só são capturadas com o foco no jogo, para não travar a rolagem da página.
     tela.addEventListener('keydown', (ev) => {
         if (!jogando) return;
-        if (ev.key === 'Escape') return encerrar('Encerrado');
+        if (ev.key === 'Escape') return encerrar(t.encerrado);
         if (usadas.includes(ev.key)) { ev.preventDefault(); teclas.add(ev.key); }
     });
     tela.addEventListener('keyup', (ev) => teclas.delete(ev.key));
     tela.addEventListener('blur', () => teclas.clear());
-    document.addEventListener('visibilitychange', () => document.hidden && jogando && encerrar('Encerrado'));
+    document.addEventListener('visibilitychange', () => document.hidden && jogando && encerrar(t.encerrado));
 
     if (matchMedia('(pointer: coarse)').matches) {
         toque.hidden = false;
@@ -180,7 +222,7 @@ function iniciarInvaders(tela) {
     }
 
     zerar();
-    const abertura = () => desenhar('INVADERS', 'Clique em Jogar');
+    const abertura = () => desenhar('INVADERS', t.clique);
     abertura();
     document.fonts.load('24px VT323').then(() => jogando || abertura());
 }
